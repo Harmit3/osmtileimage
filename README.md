@@ -79,5 +79,5 @@ The image will be 2<super>zoom</super> pixels in both directions.
 If sending images to other it can help to run them through oxipng. This cuts the size down to about a third of before. A good set of options is
 
 ```sh
-oxipng -f 0,9 --fast -p -a tiles-*.png
+oxipng -p -s -a -f 0 --zc 12 tiles-*.png
 ```
