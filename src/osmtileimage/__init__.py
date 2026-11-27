@@ -53,7 +53,9 @@ def country_callback(value: list[str]) -> list[str]:
     return [code.upper() for code in value]
 
 
-def conditions(require_countries: list[str], useragent: Optional[str]) -> str:
+def conditions(
+    require_countries: list[str], useragent: Optional[str], referer: Optional[str]
+) -> str:
     ret = [
         "z >= %(zoom)i",
         "year=%(year)i",
@@ -70,6 +72,9 @@ def conditions(require_countries: list[str], useragent: Optional[str]) -> str:
     if useragent:
         ret += ["useragent LIKE %(useragent)s"]
 
+    if referer:
+        ret += ["referer LIKE %(referer)s"]
+
     return " AND ".join(ret)
 
 
@@ -84,6 +89,7 @@ def image(
     start: datetime.datetime = CURRENT_HOUR_DATE,
     end: datetime.datetime = CURRENT_HOUR_DATE,
     max: Optional[int] = None,
+    linear_width: int = 10,
     prefix: str = "tiles-",
     zoom: Annotated[int, typer.Option(min=0, max=12)] = 12,
     require_country: Annotated[
@@ -96,19 +102,19 @@ def image(
         ),
     ] = [],
     useragent: Optional[str] = None,
-    linear_width: int = 10,
+    referer: Optional[str] = None,
 ) -> None:
 
     match layer:
         case layer.raster:
-            if useragent is None:
+            if useragent is None and referer is None:
                 tablename = "fastly_raster_location_logs_v4"
                 requests_agg = "SUM(requests)"
             else:
                 tablename = "fastly_raster_success_logs_v4"
                 requests_agg = "COUNT(*)"
         case layer.vector:
-            if useragent is None:
+            if useragent is None and referer is None:
                 tablename = "fastly_vector_location_logs_v1"
                 requests_agg = "SUM(requests)"
             else:
@@ -134,7 +140,7 @@ def image(
                 f"{requests_agg} AS requests,\n"
                 "z, x, y\n"
                 f"FROM logs.{tablename}\n"
-                f"WHERE {conditions(require_country, useragent)}\n"
+                f"WHERE {conditions(require_country, useragent, referer)}\n"
                 "GROUP BY z, x, y\n"
                 ")\n"
             )
@@ -146,13 +152,14 @@ def image(
                 "FROM tiles\n"
                 "GROUP BY 1, 2"
             )
-            params = {
+            params: dict[str, int | str | None] = {
                 "year": date.year,
                 "month": date.month,
                 "day": date.day,
                 "hour": date.hour,
                 "zoom": zoom,
                 "useragent": useragent,
+                "referer": referer,
             }
 
             curs.execute(query, params)
