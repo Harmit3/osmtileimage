@@ -1,5 +1,6 @@
 import datetime
 import re
+from collections.abc import Sequence
 from enum import Enum
 from typing import Annotated, Optional
 
@@ -54,7 +55,12 @@ def country_callback(value: list[str]) -> list[str]:
 
 
 def conditions(
-    require_countries: list[str], useragent: Optional[str], referer: Optional[str]
+    require_countries: list[str],
+    useragent: Optional[str],
+    referer: Optional[str],
+    reqwith: Optional[str] = None,
+    require_asn: Sequence[int] = (),
+    require_pop: Sequence[str] = (),
 ) -> str:
     ret = [
         "z >= %(zoom)i",
@@ -74,6 +80,17 @@ def conditions(
 
     if referer:
         ret += ["referer LIKE %(referer)s"]
+
+    if reqwith is not None:
+        ret += ["reqwith LIKE %(reqwith)s"]
+
+    if require_asn:
+        asns = ", ".join(f"%(asn_{i})i" for i in range(len(require_asn)))
+        ret += [f"asn IN ({asns})"]
+
+    if require_pop:
+        pops = ", ".join(f"%(pop_{i})s" for i in range(len(require_pop)))
+        ret += [f"pop IN ({pops})"]
 
     return " AND ".join(ret)
 
@@ -103,18 +120,35 @@ def image(
     ] = [],
     useragent: Optional[str] = None,
     referer: Optional[str] = None,
+    reqwith: Annotated[
+        Optional[str], typer.Option(help="Filter X-Requested-With using SQL LIKE")
+    ] = None,
+    require_asn: Annotated[
+        list[int],
+        typer.Option(min=0, help="Filter by client ASN. Repeat for multiple ASNs"),
+    ] = [],
+    require_pop: Annotated[
+        list[str], typer.Option(help="Filter by Fastly POP. Repeat for multiple POPs")
+    ] = [],
 ) -> None:
 
+    # The location tables include POP, but not ASN or X-Requested-With.
+    use_success_logs = (
+        useragent is not None
+        or referer is not None
+        or reqwith is not None
+        or bool(require_asn)
+    )
     match layer:
         case layer.raster:
-            if useragent is None and referer is None:
+            if not use_success_logs:
                 tablename = "fastly_raster_location_logs_v4"
                 requests_agg = "SUM(requests)"
             else:
                 tablename = "fastly_raster_success_logs_v4"
                 requests_agg = "COUNT(*)"
         case layer.vector:
-            if useragent is None and referer is None:
+            if not use_success_logs:
                 tablename = "fastly_vector_location_logs_v1"
                 requests_agg = "SUM(requests)"
             else:
@@ -134,13 +168,16 @@ def image(
         while date <= end:
             filename = prefix + date.strftime("%Y-%m-%d-%H") + ".png"
             print(f"Generating {filename}")
+            where = conditions(
+                require_country, useragent, referer, reqwith, require_asn, require_pop
+            )
             tiles_cte = (
                 "WITH tiles AS (\n"
                 "SELECT\n"
                 f"{requests_agg} AS requests,\n"
                 "z, x, y\n"
                 f"FROM logs.{tablename}\n"
-                f"WHERE {conditions(require_country, useragent, referer)}\n"
+                f"WHERE {where}\n"
                 "GROUP BY z, x, y\n"
                 ")\n"
             )
@@ -160,7 +197,10 @@ def image(
                 "zoom": zoom,
                 "useragent": useragent,
                 "referer": referer,
+                "reqwith": reqwith,
             }
+            params.update({f"asn_{i}": asn for i, asn in enumerate(require_asn)})
+            params.update({f"pop_{i}": pop for i, pop in enumerate(require_pop)})
 
             curs.execute(query, params)
             requests = np.zeros((1 << zoom, 1 << zoom), dtype=np.uint32)

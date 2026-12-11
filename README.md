@@ -62,6 +62,34 @@ Default: none
 
 Filters to tile requests where the user agent is SQL LIKE this string.
 
+#### `--reqwith`
+Default: none
+
+Filter tile requests by the HTTP X-Requested-With header using SQL LIKE.
+
+#### `--require-asn`
+Default: none
+
+Filter to requests from a client autonomous system number (ASN), given as an integer.
+Repeat the option to match any of several ASNs.
+
+#### `--require-pop`
+Default: none
+
+Filter to requests served by a Fastly point of presence (POP), using its code as
+stored in the logs (case-sensitive). Repeat the option to match any of several POPs.
+
+For example:
+
+```sh
+osmtileimage --require-country CA --require-asn 64500 --require-asn 64501 --require-pop YYZ --require-pop YUL --reqwith 'org.example.%'
+```
+
+Different filter types are combined with AND. Multiple values for a single
+ASN, POP or country filter are combined with OR. ASN and X-Requested-With
+filters use the per-request success logs; POP alone can use the aggregated
+location logs.
+
 #### `--prefix`
 Default: `tiles-`
 
