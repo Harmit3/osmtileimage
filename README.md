@@ -62,6 +62,23 @@ Default: none
 
 Filters to tile requests where the user agent is SQL LIKE this string.
 
+#### `--reqwith`
+Default: none
+
+Filter to tile requests where the HTTP X-Requested-With header is SQL LIKE this string.
+
+#### `--require-asn`
+Default: none
+
+Filter to requests from a client autonomous system number (ASN). Repeat the option to match multiple ASNs.
+
+#### `--require-pop`
+Default: none
+
+Filter to requests served by the specified Fastly point of presence (POP). Repeat the option to match multiple POPs.
+
+Each filter is combined with the others using AND; repeated ASN, POP, or country values match any supplied value.
+
 #### `--prefix`
 Default: `tiles-`
 
