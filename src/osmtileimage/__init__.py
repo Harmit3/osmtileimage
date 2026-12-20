@@ -11,6 +11,8 @@ from PIL import Image
 from pyathena import connect
 from pyathena.pandas.cursor import PandasCursor
 
+from osmtileimage.query import conditions, log_source
+
 
 class Layer(str, Enum):
     raster = "raster"
@@ -53,31 +55,6 @@ def country_callback(value: list[str]) -> list[str]:
     return [code.upper() for code in value]
 
 
-def conditions(
-    require_countries: list[str], useragent: Optional[str], referer: Optional[str]
-) -> str:
-    ret = [
-        "z >= %(zoom)i",
-        "year=%(year)i",
-        "month=%(month)i",
-        "day=%(day)i",
-        "hour=%(hour)i",
-    ]
-
-    if require_countries:
-        # validated by country_callback above
-        countries = ", ".join(f"'{code}'" for code in require_countries)
-        ret += [f"country IN ({countries})"]
-
-    if useragent:
-        ret += ["useragent LIKE %(useragent)s"]
-
-    if referer:
-        ret += ["referer LIKE %(referer)s"]
-
-    return " AND ".join(ret)
-
-
 # These functions are only ever called once so we don't
 # need to worry about mutable defaults
 # ruff: disable[B006]
@@ -103,23 +80,23 @@ def image(
     ] = [],
     useragent: Optional[str] = None,
     referer: Optional[str] = None,
+    reqwith: Annotated[
+        Optional[str],
+        typer.Option(help="Filter the X-Requested-With header using SQL LIKE"),
+    ] = None,
+    require_asn: Annotated[
+        list[int], typer.Option(help="Filter by client ASN. Repeat for multiple ASNs")
+    ] = [],
+    require_pop: Annotated[
+        list[str], typer.Option(help="Filter by Fastly POP. Repeat for multiple POPs")
+    ] = [],
 ) -> None:
-
-    match layer:
-        case layer.raster:
-            if useragent is None and referer is None:
-                tablename = "fastly_raster_location_logs_v4"
-                requests_agg = "SUM(requests)"
-            else:
-                tablename = "fastly_raster_success_logs_v4"
-                requests_agg = "COUNT(*)"
-        case layer.vector:
-            if useragent is None and referer is None:
-                tablename = "fastly_vector_location_logs_v1"
-                requests_agg = "SUM(requests)"
-            else:
-                tablename = "fastly_vector_success_logs_v2"
-                requests_agg = "COUNT(*)"
+    tablename, requests_agg = log_source(
+        layer.value, useragent, referer, reqwith, require_asn
+    )
+    where, filter_params = conditions(
+        require_country, useragent, referer, reqwith, require_asn, require_pop
+    )
 
     with (
         connect(
@@ -140,7 +117,7 @@ def image(
                 f"{requests_agg} AS requests,\n"
                 "z, x, y\n"
                 f"FROM logs.{tablename}\n"
-                f"WHERE {conditions(require_country, useragent, referer)}\n"
+                f"WHERE {where}\n"
                 "GROUP BY z, x, y\n"
                 ")\n"
             )
@@ -158,8 +135,7 @@ def image(
                 "day": date.day,
                 "hour": date.hour,
                 "zoom": zoom,
-                "useragent": useragent,
-                "referer": referer,
+                **filter_params,
             }
 
             curs.execute(query, params)
